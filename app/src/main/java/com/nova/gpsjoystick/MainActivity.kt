@@ -9,6 +9,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
@@ -20,6 +21,9 @@ class MainActivity : Activity() {
     private lateinit var speed: SeekBar
     private lateinit var speedLabel: TextView
     private lateinit var diagnostics: TextView
+    private lateinit var providerTestStatus: TextView
+    private var providerTestManager: LocationManager? = null
+    private var providerTestListener: LocationListener? = null
     private var pendingLocationManager: LocationManager? = null
     private var pendingListener: LocationListener? = null
 
@@ -30,7 +34,7 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.5"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
+        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.6"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
         lat = field("Latitude")
         lon = field("Longitude")
@@ -86,11 +90,17 @@ class MainActivity : Activity() {
         root.addView(refresh)
         refresh.setOnClickListener { refreshDiagnostics() }
 
+        val testProvider = Button(this).apply { text = "TESTAR RECEBIMENTO PELO ANDROID" }
+        root.addView(testProvider)
+        providerTestStatus = TextView(this).apply { text = "Teste ainda não executado"; textSize = 14f; setPadding(10, 8, 10, 8) }
+        root.addView(providerTestStatus)
+        testProvider.setOnClickListener { testAndroidProvider() }
+
         val dev = Button(this).apply { text = "ABRIR OPÇÕES DE DESENVOLVEDOR" }
         root.addView(dev)
         dev.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
         root.addView(TextView(this).apply {
-            text = "O diagnóstico mostra os dados enviados pelo serviço Android. Aplicativos podem detectar ou não aceitar localizações simuladas."
+            text = "O teste solicita ao Android uma atualização do provedor GPS e informa se a localização recebida está marcada como simulada. Outros aplicativos podem aplicar verificações próprias."
             textSize = 13f; setPadding(0,22,0,0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
@@ -100,6 +110,43 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::diagnostics.isInitialized) refreshDiagnostics()
+    }
+
+    private fun testAndroidProvider() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 24)
+            providerTestStatus.text = "Permita o acesso à localização e execute o teste novamente."
+            return
+        }
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        try {
+            providerTestListener?.let { old -> try { providerTestManager?.removeUpdates(old) } catch (_: Exception) {} }
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    val simulated: Any = if (Build.VERSION.SDK_INT >= 31) location.isMock else "não disponível nesta versão do Android"
+                    providerTestStatus.text = "Android recebeu uma localização GPS.\n" +
+                        "Latitude: %.7f\n".format(java.util.Locale.US, location.latitude) +
+                        "Longitude: %.7f\n".format(java.util.Locale.US, location.longitude) +
+                        "Precisão recebida: %.1f m\n".format(java.util.Locale.US, location.accuracy) +
+                        "Marcada como simulada: $simulated\n" +
+                        "Horário: " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(location.time))
+                    try { lm.removeUpdates(this) } catch (_: Exception) {}
+                    providerTestListener = null
+                    providerTestManager = null
+                }
+                @Deprecated("Deprecated by Android")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) { providerTestStatus.text = "O provedor GPS está desativado no Android." }
+            }
+            providerTestManager = lm
+            providerTestListener = listener
+            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) { providerTestStatus.text = "Ative a localização do celular e confirme que o provedor GPS está disponível."; return }
+            providerTestStatus.text = "Aguardando uma atualização do provedor GPS..."
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+        } catch (e: SecurityException) { providerTestStatus.text = "Permissão de localização não concedida." }
+        catch (e: Exception) { providerTestStatus.text = "Falha no teste: " + e.javaClass.simpleName + ": " + (e.message ?: "sem detalhes") }
     }
 
     private fun refreshDiagnostics() {
@@ -176,6 +223,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        providerTestListener?.let { listener -> try { providerTestManager?.removeUpdates(listener) } catch (_: Exception) {} }
         pendingListener?.let { listener ->
             try { pendingLocationManager?.removeUpdates(listener) } catch (_: Exception) {} 
         }
