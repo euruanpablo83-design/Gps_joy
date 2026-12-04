@@ -22,6 +22,7 @@ class JoystickService : Service() {
         const val ACTION_START = "com.nova.gpsjoystick.START"
         private const val CHANNEL = "gps_joystick"
         private const val NOTIFICATION_ID = 41
+        const val PREFS = "gps_diagnostics"
     }
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -32,7 +33,9 @@ class JoystickService : Service() {
     private var vx = 0f
     private var vy = 0f
     private var lastTick = 0L
+    private var updateCount = 0L
     private var mockReady = false
+    private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private val ticker = object : Runnable {
         override fun run() {
             if (mockReady) {
@@ -41,6 +44,7 @@ class JoystickService : Service() {
                     sendLocation(lm)
                 } catch (e: Exception) {
                     Log.e("GPSJoystick", "Falha ao enviar localização fictícia", e)
+                    prefs.edit().putString("last_error", "${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}").apply()
                     updateStatus("Falha ao atualizar GPS: ${e.javaClass.simpleName}")
                 }
             }
@@ -62,6 +66,8 @@ class JoystickService : Service() {
             baseLon = intent.getDoubleExtra("lon", 0.0)
             speedKmh = intent.getDoubleExtra("speed", 10.0)
             lastTick = SystemClock.elapsedRealtime()
+            updateCount = 0L
+            prefs.edit().clear().putString("status", "Iniciando provedor").apply()
             showOverlay()
             prepareMockProvider()
         }
@@ -78,13 +84,14 @@ class JoystickService : Service() {
     private fun notification(): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return if (Build.VERSION.SDK_INT >= 26)
-            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick ativo").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
-        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick ativo").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
+            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick v0.4").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
+        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick v0.4").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
     }
 
     private var statusText = "Iniciando provedor de localização..."
     private fun updateStatus(message: String) {
         statusText = message
+        prefs.edit().putString("status", message).apply()
         try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification()) } catch (_: Exception) {}
     }
 
@@ -119,14 +126,16 @@ class JoystickService : Service() {
                 mockReady = true
             }
             sendLocation(lm)
-            updateStatus("GPS fictício ativo • movimente o controle")
+            updateStatus("Provedor ativo • diagnóstico disponível")
         } catch (e: SecurityException) {
             mockReady = false
             Log.e("GPSJoystick", "Sem autorização para criar provedor fictício", e)
-            updateStatus("Sem autorização para GPS fictício. Confira o app selecionado nas Opções do desenvolvedor.")
+            prefs.edit().putString("last_error", "SecurityException: ${e.message}").apply()
+            updateStatus("Sem autorização. Confira o app de local fictício nas Opções do desenvolvedor.")
         } catch (e: Exception) {
             mockReady = false
             Log.e("GPSJoystick", "Não foi possível iniciar provedor fictício", e)
+            prefs.edit().putString("last_error", "${e.javaClass.simpleName}: ${e.message}").apply()
             updateStatus("Erro ao iniciar GPS: ${e.javaClass.simpleName}")
         }
     }
@@ -142,6 +151,10 @@ class JoystickService : Service() {
         val east = distance * sin(bearingRad)
         baseLat += Math.toDegrees(north / 6378137.0)
         baseLon += Math.toDegrees(east / (6378137.0 * cos(Math.toRadians(baseLat)).coerceAtLeast(0.000001)))
+        baseLon = ((baseLon + 540.0) % 360.0) - 180.0
+        if (!baseLat.isFinite() || !baseLon.isFinite() || baseLat !in -90.0..90.0) {
+            throw IllegalArgumentException("Coordenadas fora do intervalo válido")
+        }
         val l = Location(LocationManager.GPS_PROVIDER).apply {
             latitude = baseLat
             longitude = baseLon
@@ -152,6 +165,19 @@ class JoystickService : Service() {
             bearing = Math.toDegrees(bearingRad).toFloat().let { (it + 360f) % 360f }
         }
         lm.setTestProviderLocation(LocationManager.GPS_PROVIDER, l)
+        updateCount++
+        val providerEnabled = try { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) } catch (_: Exception) { false }
+        prefs.edit()
+            .putString("latitude", "%.7f".format(java.util.Locale.US, baseLat))
+            .putString("longitude", "%.7f".format(java.util.Locale.US, baseLon))
+            .putString("accuracy", "3 m (informada)")
+            .putString("speed", "%.1f km/h".format(java.util.Locale.US, speedKmh * magnitude))
+            .putString("provider", if (providerEnabled) "GPS_PROVIDER ativo" else "GPS_PROVIDER desativado")
+            .putLong("updates", updateCount)
+            .putLong("last_update", System.currentTimeMillis())
+            .putString("last_error", "Nenhum erro registrado")
+            .putString("status", "Enviando atualizações")
+            .apply()
     }
 
     override fun onDestroy() {
@@ -163,6 +189,8 @@ class JoystickService : Service() {
             lm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false)
             lm.removeTestProvider(LocationManager.GPS_PROVIDER)
         } catch (_: Exception) {}
+        prefs.edit().putString("status", "Serviço parado").apply()
+        mockReady = false
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
