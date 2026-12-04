@@ -4,8 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.*
@@ -15,6 +19,8 @@ class MainActivity : Activity() {
     private lateinit var lon: EditText
     private lateinit var speed: SeekBar
     private lateinit var speedLabel: TextView
+    private var pendingLocationManager: LocationManager? = null
+    private var pendingListener: LocationListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,11 +29,16 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.1"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
+        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.2"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
         lat = field("Latitude")
         lon = field("Longitude")
         root.addView(lat); root.addView(lon)
+
+        val current = Button(this).apply { text = "USAR MINHA LOCALIZAÇÃO ATUAL" }
+        root.addView(current)
+        current.setOnClickListener { getCurrentLocation() }
+
         speedLabel = TextView(this).apply { text = "Velocidade: 10 km/h"; textSize = 16f; setPadding(0,18,0,4) }
         root.addView(speedLabel)
         speed = SeekBar(this).apply { max = 50; progress = 10 }
@@ -43,7 +54,7 @@ class MainActivity : Activity() {
             val a = lat.text.toString().toDoubleOrNull()
             val b = lon.text.toString().toDoubleOrNull()
             if (a == null || b == null || a !in -90.0..90.0 || b !in -180.0..180.0) {
-                Toast.makeText(this, "Informe latitude e longitude válidas.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Informe latitude e longitude válidas ou use sua localização atual.", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -74,6 +85,70 @@ class MainActivity : Activity() {
             textSize = 13f; setPadding(0,22,0,0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun getCurrentLocation() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 23)
+            Toast.makeText(this, "Permita o acesso à localização e toque no botão novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        try {
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            val last = providers.mapNotNull { provider ->
+                try { lm.getLastKnownLocation(provider) } catch (_: Exception) { null }
+            }.maxByOrNull { it.time }
+
+            if (last != null && System.currentTimeMillis() - last.time < 120000L) {
+                applyLocation(last)
+                return
+            }
+
+            Toast.makeText(this, "Buscando sua posição atual... Aguarde em local aberto.", Toast.LENGTH_LONG).show()
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    applyLocation(location)
+                    try { lm.removeUpdates(this) } catch (_: Exception) {}
+                    pendingListener = null
+                    pendingLocationManager = null
+                }
+                @Deprecated("Deprecated by Android")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            pendingLocationManager = lm
+            pendingListener = listener
+            var requested = false
+            for (provider in providers) {
+                try {
+                    if (lm.isProviderEnabled(provider)) {
+                        lm.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
+                        requested = true
+                    }
+                } catch (_: Exception) {}
+            }
+            if (!requested) {
+                Toast.makeText(this, "Ative a localização do celular e tente novamente.", Toast.LENGTH_LONG).show()
+            }
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "Permissão de localização não concedida.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun applyLocation(location: Location) {
+        lat.setText(location.latitude.toString())
+        lon.setText(location.longitude.toString())
+        Toast.makeText(this, "Localização encontrada! Precisão aproximada: ${location.accuracy.toInt()} m.", Toast.LENGTH_LONG).show()
+    }
+
+    override fun onDestroy() {
+        pendingListener?.let { listener ->
+            try { pendingLocationManager?.removeUpdates(listener) } catch (_: Exception) {}
+        }
+        super.onDestroy()
     }
 
     private fun field(which: String) = EditText(this).apply {
