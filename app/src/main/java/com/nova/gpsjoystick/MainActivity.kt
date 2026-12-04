@@ -19,6 +19,7 @@ class MainActivity : Activity() {
     private lateinit var lon: EditText
     private lateinit var speed: SeekBar
     private lateinit var speedLabel: TextView
+    private lateinit var diagnostics: TextView
     private var pendingLocationManager: LocationManager? = null
     private var pendingListener: LocationListener? = null
 
@@ -29,7 +30,7 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.2"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
+        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.4"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
         lat = field("Latitude")
         lon = field("Longitude")
@@ -76,15 +77,47 @@ class MainActivity : Activity() {
         }
         val stop = Button(this).apply { text = "PARAR JOYSTICK" }
         root.addView(stop)
-        stop.setOnClickListener { stopService(Intent(this, JoystickService::class.java)) }
+        stop.setOnClickListener { stopService(Intent(this, JoystickService::class.java)); refreshDiagnostics() }
+
+        root.addView(TextView(this).apply { text = "DIAGNÓSTICO DO GPS"; textSize = 18f; setPadding(0,22,0,8) })
+        diagnostics = TextView(this).apply { textSize = 14f; setPadding(10,10,10,10) }
+        root.addView(diagnostics)
+        val refresh = Button(this).apply { text = "ATUALIZAR DIAGNÓSTICO" }
+        root.addView(refresh)
+        refresh.setOnClickListener { refreshDiagnostics() }
+
         val dev = Button(this).apply { text = "ABRIR OPÇÕES DE DESENVOLVEDOR" }
         root.addView(dev)
         dev.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
         root.addView(TextView(this).apply {
-            text = "Antes de usar: nas Opções do desenvolvedor, selecione GPS Joystick em “Selecionar app de local fictício”. Conceda também a permissão de sobreposição. O Android exige essas configurações para o funcionamento. Aplicativos podem detectar e bloquear localizações simuladas."
+            text = "O diagnóstico mostra os dados enviados pelo serviço Android. Aplicativos podem detectar ou não aceitar localizações simuladas."
             textSize = 13f; setPadding(0,22,0,0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
+        refreshDiagnostics()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::diagnostics.isInitialized) refreshDiagnostics()
+    }
+
+    private fun refreshDiagnostics() {
+        if (!::diagnostics.isInitialized) return
+        val p = getSharedPreferences(JoystickService.PREFS, MODE_PRIVATE)
+        val updated = p.getLong("last_update", 0L)
+        val time = if (updated > 0L) java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(updated)) else "Ainda não recebeu atualização"
+        diagnostics.text = listOf(
+            "Estado: ${p.getString("status", "Aguardando ativação")}",
+            "Latitude: ${p.getString("latitude", "—")}",
+            "Longitude: ${p.getString("longitude", "—")}",
+            "Precisão informada: ${p.getString("accuracy", "—")}",
+            "Velocidade calculada: ${p.getString("speed", "—")}",
+            "Provedor: ${p.getString("provider", "Não iniciado")}",
+            "Atualizações enviadas: ${p.getLong("updates", 0L)}",
+            "Última atualização: $time",
+            "Último erro: ${p.getString("last_error", "Nenhum")}"
+        ).joinToString("\n")
     }
 
     private fun getCurrentLocation() {
@@ -130,9 +163,7 @@ class MainActivity : Activity() {
                     }
                 } catch (_: Exception) {}
             }
-            if (!requested) {
-                Toast.makeText(this, "Ative a localização do celular e tente novamente.", Toast.LENGTH_LONG).show()
-            }
+            if (!requested) Toast.makeText(this, "Ative a localização do celular e tente novamente.", Toast.LENGTH_LONG).show()
         } catch (_: SecurityException) {
             Toast.makeText(this, "Permissão de localização não concedida.", Toast.LENGTH_LONG).show()
         }
@@ -146,7 +177,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         pendingListener?.let { listener ->
-            try { pendingLocationManager?.removeUpdates(listener) } catch (_: Exception) {}
+            try { pendingLocationManager?.removeUpdates(listener) } catch (_: Exception) {} 
         }
         super.onDestroy()
     }
