@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.location.Location
 import android.location.LocationManager
+import android.location.Criteria
+import android.util.Log
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -37,7 +39,10 @@ class JoystickService : Service() {
                 try {
                     val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
                     sendLocation(lm)
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.e("GPSJoystick", "Falha ao enviar localização fictícia", e)
+                    updateStatus("Falha ao atualizar GPS: ${e.javaClass.simpleName}")
+                }
             }
             handler.postDelayed(this, 1000L)
         }
@@ -73,8 +78,14 @@ class JoystickService : Service() {
     private fun notification(): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return if (Build.VERSION.SDK_INT >= 26)
-            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick ativo").setContentText("Controle flutuante em execução").setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
-        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick ativo").setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
+            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick ativo").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
+        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick ativo").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
+    }
+
+    private var statusText = "Iniciando provedor de localização..."
+    private fun updateStatus(message: String) {
+        statusText = message
+        try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification()) } catch (_: Exception) {}
     }
 
     private fun showOverlay() {
@@ -93,15 +104,30 @@ class JoystickService : Service() {
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             if (!mockReady) {
-                try { lm.addTestProvider(LocationManager.GPS_PROVIDER, false, false, false, false, true, true, true, 0, 5) } catch (_: IllegalArgumentException) {}
+                try {
+                    lm.addTestProvider(
+                        LocationManager.GPS_PROVIDER,
+                        false, false, false, false,
+                        true, true, true,
+                        Criteria.POWER_HIGH,
+                        Criteria.ACCURACY_FINE
+                    )
+                } catch (_: IllegalArgumentException) {
+                    // O provedor já pode existir; tentamos habilitá-lo abaixo.
+                }
                 lm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true)
                 mockReady = true
             }
             sendLocation(lm)
-        } catch (_: SecurityException) {
+            updateStatus("GPS fictício ativo • movimente o controle")
+        } catch (e: SecurityException) {
             mockReady = false
-        } catch (_: Exception) {
+            Log.e("GPSJoystick", "Sem autorização para criar provedor fictício", e)
+            updateStatus("Sem autorização para GPS fictício. Confira o app selecionado nas Opções do desenvolvedor.")
+        } catch (e: Exception) {
             mockReady = false
+            Log.e("GPSJoystick", "Não foi possível iniciar provedor fictício", e)
+            updateStatus("Erro ao iniciar GPS: ${e.javaClass.simpleName}")
         }
     }
 
