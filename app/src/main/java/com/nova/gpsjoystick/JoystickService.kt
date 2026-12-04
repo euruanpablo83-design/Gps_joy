@@ -27,9 +27,14 @@ class JoystickService : Service() {
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: JoystickView? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
     private var baseLat = 0.0
     private var baseLon = 0.0
     private var speedKmh = 10.0
+    private var dragStartX = 0
+    private var dragStartY = 0
+    private var dragStartRawX = 0f
+    private var dragStartRawY = 0f
     private var vx = 0f
     private var vy = 0f
     private var lastTick = 0L
@@ -101,8 +106,27 @@ class JoystickService : Service() {
         overlay = v
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val p = WindowManager.LayoutParams(190, 190, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
-        p.gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-        p.x = 24
+        p.gravity = Gravity.TOP or Gravity.START
+        val metrics = resources.displayMetrics
+        p.x = (metrics.widthPixels - 214).coerceAtLeast(0)
+        p.y = (metrics.heightPixels - 190) / 2
+        overlayParams = p
+        v.onDragHandleDown = { rawX, rawY ->
+            dragStartX = overlayParams?.x ?: 0
+            dragStartY = overlayParams?.y ?: 0
+            dragStartRawX = rawX
+            dragStartRawY = rawY
+        }
+        v.onDragHandleMoved = { rawX, rawY ->
+            val params = overlayParams
+            if (params != null) {
+                params.x = (dragStartX + rawX - dragStartRawX).toInt().coerceAtLeast(0)
+                params.y = (dragStartY + rawY - dragStartRawY).toInt().coerceAtLeast(0)
+                try { wm.updateViewLayout(v, params) } catch (e: Exception) {
+                    Log.w("GPSJoystick", "Não foi possível mover o joystick", e)
+                }
+            }
+        }
         wm.addView(v, p)
         v.setOnLongClickListener { stopSelf(); true }
     }
@@ -184,6 +208,7 @@ class JoystickService : Service() {
         handler.removeCallbacks(ticker)
         overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         overlay = null
+        overlayParams = null
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             lm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false)
