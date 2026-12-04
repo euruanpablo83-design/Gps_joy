@@ -30,7 +30,7 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.4"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
+        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.5"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
         lat = field("Latitude")
         lon = field("Longitude")
