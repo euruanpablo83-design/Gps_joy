@@ -78,7 +78,7 @@ class MainActivity : Activity() {
 
     private fun field(which: String) = EditText(this).apply {
         hint = if (which == "Latitude") "Latitude (ex.: -10.000000)" else "Longitude (ex.: -59.000000)"
-        singleLine = true
+        setSingleLine(true)
         inputType = 8194
         setText(if (which == "Latitude") "-10.000000" else "-59.000000")
     }
