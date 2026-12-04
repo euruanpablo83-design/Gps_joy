@@ -1,7 +1,9 @@
 package com.nova.gpsjoystick
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -23,8 +25,8 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.1"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
-        lat = field("Latitude (ex.: -10.000000)")
-        lon = field("Longitude (ex.: -59.000000)")
+        lat = field("Latitude")
+        lon = field("Longitude")
         root.addView(lat); root.addView(lon)
         speedLabel = TextView(this).apply { text = "Velocidade: 10 km/h"; textSize = 16f; setPadding(0,18,0,4) }
         root.addView(speedLabel)
@@ -42,6 +44,11 @@ class MainActivity : Activity() {
             val b = lon.text.toString().toDoubleOrNull()
             if (a == null || b == null || a !in -90.0..90.0 || b !in -180.0..180.0) {
                 Toast.makeText(this, "Informe latitude e longitude válidas.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 22)
+                Toast.makeText(this, "Permita o acesso à localização e toque em ativar novamente.", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             if (!Settings.canDrawOverlays(this)) {
@@ -63,14 +70,16 @@ class MainActivity : Activity() {
         root.addView(dev)
         dev.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
         root.addView(TextView(this).apply {
-            text = "Configuração: nas Opções do desenvolvedor, selecione GPS Joystick em “Selecionar app de local fictício”. A sobreposição requer permissão própria. O uso de localização simulada pode ser detectado por alguns aplicativos."
+            text = "Antes de usar: nas Opções do desenvolvedor, selecione GPS Joystick em “Selecionar app de local fictício”. Conceda também a permissão de sobreposição. O Android exige essas configurações para o funcionamento. Aplicativos podem detectar e bloquear localizações simuladas."
             textSize = 13f; setPadding(0,22,0,0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun field(hintText: String) = EditText(this).apply {
-        hint = hintText; singleLine = true; inputType = 8194
-        setText(if (hintText.startsWith("Latitude")) "-10.000000" else "-59.000000")
+    private fun field(which: String) = EditText(this).apply {
+        hint = if (which == "Latitude") "Latitude (ex.: -10.000000)" else "Longitude (ex.: -59.000000)"
+        singleLine = true
+        inputType = 8194
+        setText(if (which == "Latitude") "-10.000000" else "-59.000000")
     }
 }
