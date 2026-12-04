@@ -89,8 +89,8 @@ class JoystickService : Service() {
     private fun notification(): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return if (Build.VERSION.SDK_INT >= 26)
-            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick v0.4").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
-        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick v0.4").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
+            Notification.Builder(this, CHANNEL).setContentTitle("GPS Joystick v0.5").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).build()
+        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("GPS Joystick v0.5").setContentText(statusText).setSmallIcon(android.R.drawable.ic_menu_mylocation).build()
     }
 
     private var statusText = "Iniciando provedor de localização..."
