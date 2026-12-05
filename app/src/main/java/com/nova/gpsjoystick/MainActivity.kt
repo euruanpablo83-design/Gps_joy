@@ -14,6 +14,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.*
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
     private lateinit var lat: EditText
@@ -26,6 +30,14 @@ class MainActivity : Activity() {
     private var providerTestListener: LocationListener? = null
     private var pendingLocationManager: LocationManager? = null
     private var pendingListener: LocationListener? = null
+    private lateinit var remoteIp: EditText
+    private lateinit var remoteStatus: TextView
+    private var relayListener: LocationListener? = null
+    private var relayManager: LocationManager? = null
+    private var relaySocket: DatagramSocket? = null
+    private var receiverSocket: DatagramSocket? = null
+    private var receiverThread: Thread? = null
+    private val receiverRunning = AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +46,7 @@ class MainActivity : Activity() {
             setPadding(24, 28, 24, 24)
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.6"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
+        root.addView(TextView(this).apply { text = "GPS JOYSTICK  •  v0.7"; textSize = 23f; gravity = Gravity.CENTER; setPadding(0,0,0,18) })
         root.addView(TextView(this).apply { text = "Coordenadas iniciais (latitude e longitude)" })
         lat = field("Latitude")
         lon = field("Longitude")
@@ -96,6 +108,33 @@ class MainActivity : Activity() {
         root.addView(providerTestStatus)
         testProvider.setOnClickListener { testAndroidProvider() }
 
+        root.addView(TextView(this).apply { text = "GPS REMOTO — TESTE ENTRE DOIS CELULARES"; textSize = 18f; setPadding(0,22,0,8) })
+        root.addView(TextView(this).apply {
+            text = "No receptor, inicie a recepção. No transmissor, informe o IP do receptor e inicie o envio. Os dados recebidos aparecem apenas neste diagnóstico; não são aplicados à localização do Android."
+            textSize = 13f
+        })
+        remoteIp = EditText(this).apply {
+            hint = "IP do celular receptor (ex.: 192.168.1.10)"
+            setSingleLine(true)
+            inputType = 1
+        }
+        root.addView(remoteIp)
+        val receive = Button(this).apply { text = "RECEBER GPS REMOTO (ESTE CELULAR)" }
+        root.addView(receive)
+        receive.setOnClickListener { startRemoteReceiver() }
+        val send = Button(this).apply { text = "TRANSMITIR MINHA LOCALIZAÇÃO REAL" }
+        root.addView(send)
+        send.setOnClickListener { startRemoteSender() }
+        val stopRelay = Button(this).apply { text = "PARAR TRANSMISSÃO / RECEPÇÃO" }
+        root.addView(stopRelay)
+        stopRelay.setOnClickListener { stopRemoteRelay(); remoteStatus.text = "Transmissão e recepção paradas." }
+        remoteStatus = TextView(this).apply {
+            text = "Aguardando conexão na porta UDP 45454."
+            textSize = 14f
+            setPadding(10,8,10,8)
+        }
+        root.addView(remoteStatus)
+
         val dev = Button(this).apply { text = "ABRIR OPÇÕES DE DESENVOLVEDOR" }
         root.addView(dev)
         dev.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
@@ -147,6 +186,120 @@ class MainActivity : Activity() {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
         } catch (e: SecurityException) { providerTestStatus.text = "Permissão de localização não concedida." }
         catch (e: Exception) { providerTestStatus.text = "Falha no teste: " + e.javaClass.simpleName + ": " + (e.message ?: "sem detalhes") }
+    }
+
+
+    private fun startRemoteReceiver() {
+        stopReceiver()
+        receiverRunning.set(true)
+        receiverThread = Thread {
+            try {
+                val socket = DatagramSocket(45454)
+                receiverSocket = socket
+                val buffer = ByteArray(1024)
+                runOnUiThread { remoteStatus.text = "Recebendo na porta UDP 45454. Aguardando o outro celular..." }
+                while (receiverRunning.get()) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    socket.receive(packet)
+                    val message = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
+                    val parts = message.split(",")
+                    if (parts.size >= 3) {
+                        val remoteLat = parts[0].toDoubleOrNull()
+                        val remoteLon = parts[1].toDoubleOrNull()
+                        val accuracy = parts[2].toFloatOrNull()
+                        if (remoteLat != null && remoteLon != null && accuracy != null &&
+                            remoteLat in -90.0..90.0 && remoteLon in -180.0..180.0) {
+                            runOnUiThread {
+                                remoteStatus.text = "DADOS RECEBIDOS DE ${packet.address.hostAddress}\n" +
+                                    "Latitude: %.7f\n".format(java.util.Locale.US, remoteLat) +
+                                    "Longitude: %.7f\n".format(java.util.Locale.US, remoteLon) +
+                                    "Precisão: %.1f m\n".format(java.util.Locale.US, accuracy) +
+                                    "Horário: " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (receiverRunning.get()) runOnUiThread {
+                    remoteStatus.text = "Erro na recepção: ${e.message ?: e.javaClass.simpleName}"
+                }
+            } finally {
+                receiverSocket?.close()
+                receiverSocket = null
+            }
+        }.apply { start() }
+    }
+
+    private fun startRemoteSender() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 25)
+            remoteStatus.text = "Permita a localização e toque em transmitir novamente."
+            return
+        }
+        val host = remoteIp.text.toString().trim()
+        if (host.isBlank()) {
+            remoteStatus.text = "Informe o IP do celular receptor."
+            return
+        }
+        try {
+            val address = InetAddress.getByName(host)
+            stopSender()
+            val socket = DatagramSocket()
+            relaySocket = socket
+            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    try {
+                        val payload = "${location.latitude},${location.longitude},${location.accuracy},${location.time}"
+                        val bytes = payload.toByteArray(Charsets.UTF_8)
+                        socket.send(DatagramPacket(bytes, bytes.size, address, 45454))
+                        remoteStatus.text = "Transmitindo localização fornecida pelo Android para $host:45454\n" +
+                            "Lat: %.7f  Lon: %.7f\n".format(java.util.Locale.US, location.latitude, location.longitude) +
+                            "Precisão: %.1f m".format(java.util.Locale.US, location.accuracy)
+                    } catch (e: Exception) {
+                        remoteStatus.text = "Falha ao transmitir: ${e.message}"
+                    }
+                }
+                @Deprecated("Deprecated by Android")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {
+                    runOnUiThread { remoteStatus.text = "GPS desativado no celular transmissor." }
+                }
+            }
+            relayManager = lm
+            relayListener = listener
+            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                remoteStatus.text = "Ative a localização do celular transmissor."
+                stopSender()
+                return
+            }
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+            remoteStatus.text = "Iniciando transmissão para $host..."
+        } catch (e: Exception) {
+            remoteStatus.text = "Não foi possível iniciar: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private fun stopSender() {
+        relayListener?.let { try { relayManager?.removeUpdates(it) } catch (_: Exception) {} }
+        relayListener = null
+        relayManager = null
+        relaySocket?.close()
+        relaySocket = null
+    }
+
+    private fun stopReceiver() {
+        receiverRunning.set(false)
+        receiverSocket?.close()
+        receiverSocket = null
+        receiverThread = null
+    }
+
+    private fun stopRemoteRelay() {
+        stopSender()
+        stopReceiver()
     }
 
     private fun refreshDiagnostics() {
@@ -224,6 +377,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         providerTestListener?.let { listener -> try { providerTestManager?.removeUpdates(listener) } catch (_: Exception) {} }
+        stopRemoteRelay()
         pendingListener?.let { listener ->
             try { pendingLocationManager?.removeUpdates(listener) } catch (_: Exception) {} 
         }
